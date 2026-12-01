@@ -747,6 +747,7 @@
             <div class="filter-row" id="viewSearchGroup">
                 <label for="viewSearchInput"><strong>Search:</strong></label>
                 <input type="text" id="viewSearchInput" placeholder="Type item / category to filter..." autocomplete="off" oninput="refreshViewModule()">
+                <button type="button" class="btn btn-sm rl-clear no-print" onclick="clearViewSearch()">✕ Clear</button>
             </div>
             
             <div class="summary-box">
@@ -1588,7 +1589,7 @@
         function toggleRecordList(id) {
             const open = document.getElementById(id).classList.toggle('open');
             document.body.classList.toggle('rl-lock', open);
-            if (open && id === 'modifyRecordsList') { applyModifyListFilter(); }
+            if (id === 'modifyRecordsList') { clearModifySearch(); }
         }
 
         document.addEventListener('keydown', (e) => {
@@ -1700,6 +1701,17 @@
             document.getElementById('mrsDropdown').classList.remove('show');
             applyModifyListFilter();
         }
+
+        function clearViewSearch() {
+            document.getElementById('viewSearchInput').value = '';
+            refreshViewModule();
+        }
+
+        // Changing month / year / date in Modify gives a fresh list (search cleared)
+        ['modifyMonthSelect', 'modifyYearInput', 'modifyDateInput'].forEach(id => {
+            const el = document.getElementById(id);
+            ['input', 'change'].forEach(ev => el.addEventListener(ev, clearModifySearch));
+        });
 
         (function initModifySearch() {
             const input = document.getElementById('mrsSearchInput');
