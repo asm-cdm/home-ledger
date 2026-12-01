@@ -321,12 +321,18 @@
         }
 
 
-        /* ===== COLLAPSIBLE RECORD LISTS: View + Modify (isolated module) ===== */
+        /* ===== RECORD LISTS: View + Modify full-page (isolated module) ===== */
         .rl-bar { display:flex; flex-wrap:wrap; gap:0.5rem 1.25rem; align-items:center; background:#eef2ff; border:1px solid #c7d2fe; border-radius:8px; padding:0.6rem 0.9rem; margin-top:1rem; cursor:pointer; font-size:0.95rem; }
         .rl-bar:hover { background:#e0e7ff; }
-        .rl-list { display:none; margin-top:0.5rem; }
-        .rl-list.open { display:block; }
-        .rl-close-row { display:flex; justify-content:flex-end; margin-bottom:0.4rem; }
+        .rl-list { display:none; }
+        .rl-list.open { display:block; position:fixed; inset:0; z-index:950; background:#ffffff; overflow-y:auto; padding:0 1rem 1.5rem; }
+        .rl-head { position:sticky; top:0; z-index:5; background:#ffffff; padding:0.8rem 0 0.6rem; border-bottom:2px solid #c7d2fe; margin-bottom:0.75rem; }
+        .rl-head-row { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+        .rl-title { font-size:1.1rem; font-weight:700; color:var(--primary); }
+        .rl-search-row { margin-top:0.6rem; display:flex; gap:0.5rem; align-items:center; }
+        .rl-search-row .custom-dropdown-container input { width:100%; }
+        .rl-clear { background:#e2e8f0; color:#334155; }
+        body.rl-lock { overflow:hidden; }
         @media screen { .screen-hide { display:none !important; } }
 
         .summary-box {
@@ -652,23 +658,36 @@
                 <span>✏️ <strong>Modify Ledger (<span id="mrsCount">0</span>)</strong></span>
             </div>
             <div class="rl-list" id="modifyRecordsList">
-                <div class="rl-close-row"><button type="button" class="btn btn-sm btn-secondary" onclick="toggleRecordList('modifyRecordsList')">✕ Close</button></div>
-            <div class="table-container">
-                <table>
-                    <thead>
-                        <tr>
-                            <th>Date</th>
-                            <th>Type</th>
-                            <th>Head / Item</th>
-                            <th>Mode</th>
-                            <th>Receipt (₹)</th>
-                            <th>Expense (₹)</th>
-                            <th class="no-print">Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="modifyTableBody"></tbody>
-                </table>
-            </div>
+                <div class="rl-head">
+                    <div class="rl-head-row">
+                        <span class="rl-title">✏️ Modify Ledger (<span id="mrsHeadCount">0</span>)</span>
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="toggleRecordList('modifyRecordsList')">✕ Close</button>
+                    </div>
+                    <div class="rl-search-row">
+                        <div class="custom-dropdown-container">
+                            <input type="text" id="mrsSearchInput" placeholder="🔍 Type date / item / mode / note..." autocomplete="off">
+                            <div id="mrsDropdown" class="dropdown-menu"></div>
+                        </div>
+                        <button type="button" class="btn btn-sm rl-clear" onclick="clearModifySearch()">✕ Clear</button>
+                    </div>
+                </div>
+                <div class="table-container">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Type</th>
+                                <th>Head / Item</th>
+                                <th>Mode</th>
+                                <th>Receipt (₹)</th>
+                                <th>Expense (₹)</th>
+                                <th>Note</th>
+                                <th class="no-print">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="modifyTableBody"></tbody>
+                    </table>
+                </div>
             </div>
         </section>
 
@@ -757,7 +776,12 @@
                 <span>📅 <strong>Last Date:</strong> <span id="vrsLastDate">-</span></span>
             </div>
             <div class="rl-list no-print" id="viewRecordsList">
-                <div class="rl-close-row"><button type="button" class="btn btn-sm btn-secondary" onclick="toggleRecordList('viewRecordsList')">✕ Close</button></div>
+                <div class="rl-head">
+                    <div class="rl-head-row">
+                        <span class="rl-title">📋 Transaction Records (<span id="vrsHeadCount">0</span>)</span>
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="toggleRecordList('viewRecordsList')">✕ Close</button>
+                    </div>
+                </div>
                 <div class="table-container">
                     <table>
                         <thead>
@@ -768,6 +792,7 @@
                                 <th>Mode</th>
                                 <th>Receipt (₹)</th>
                                 <th>Expense (₹)</th>
+                                <th>Note</th>
                             </tr>
                         </thead>
                         <tbody id="vrsBody"></tbody>
@@ -1561,8 +1586,17 @@
         function vrsDMY(d) { const p = (d || '').split('-'); return p.length === 3 ? `${p[2]}-${p[1]}-${p[0]}` : (d || ''); }
 
         function toggleRecordList(id) {
-            document.getElementById(id).classList.toggle('open');
+            const open = document.getElementById(id).classList.toggle('open');
+            document.body.classList.toggle('rl-lock', open);
+            if (open && id === 'modifyRecordsList') { applyModifyListFilter(); }
         }
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            ['viewRecordsList', 'modifyRecordsList'].forEach(id => {
+                if (document.getElementById(id).classList.contains('open')) { toggleRecordList(id); }
+            });
+        });
 
         function getViewRecordsFiltered() {
             const m = document.getElementById('viewMonthSelect').value;
@@ -1579,6 +1613,7 @@
         function renderViewRecordsSummary() {
             const list = getViewRecordsFiltered();
             document.getElementById('vrsCount').textContent = list.length;
+            document.getElementById('vrsHeadCount').textContent = list.length;
             document.getElementById('vrsLastDate').textContent = list.length ? vrsDMY(list[list.length - 1].date) : '-';
             const body = document.getElementById('vrsBody');
             body.innerHTML = '';
@@ -1591,19 +1626,101 @@
                     <td>${e.item}</td>
                     <td>${e.mode}</td>
                     <td style="color: var(--success); font-weight: 600;">${!isExp ? '₹' + e.amount.toFixed(2) : '-'}</td>
-                    <td style="color: var(--danger); font-weight: 600;">${isExp ? '₹' + e.amount.toFixed(2) : '-'}</td>`;
+                    <td style="color: var(--danger); font-weight: 600;">${isExp ? '₹' + e.amount.toFixed(2) : '-'}</td>
+                    <td>${e.notes || '-'}</td>`;
                 body.appendChild(tr);
             });
         }
 
-        function renderModifyRecordsSummary() {
+        // ----- Modify list: selected-month entries + Google-style search (isolated) -----
+        function mrsSearchKey(e) {
+            return `${vrsDMY(e.date)} · ${e.item} · ${e.mode} · ${e.type} · ${e.notes || ''}`.toLowerCase();
+        }
+
+        function getModifyRecordsScope() {
             const m = document.getElementById('modifyMonthSelect').value;
             const y = document.getElementById('modifyYearInput').value.trim();
             const d = document.getElementById('modifyDateInput').value;
             const my = (y && m) ? `${y}-${m}` : '';
-            const n = ledgerEntries.filter(e => d ? (e.date === d) : (!my || e.date.startsWith(my))).length;
-            document.getElementById('mrsCount').textContent = n;
+            return ledgerEntries.filter(e => d ? (e.date === d) : (!my || e.date.startsWith(my)));
         }
+
+        function renderModifyRecordsSummary() {
+            document.getElementById('mrsCount').textContent = getModifyRecordsScope().length;
+            applyModifyListFilter();
+        }
+
+        function applyModifyListFilter() {
+            const q = document.getElementById('mrsSearchInput').value.trim().toLowerCase();
+            const rows = Array.from(document.getElementById('modifyTableBody').rows);
+            let shown = 0;
+            rows.forEach(tr => {
+                const ok = !q || (tr.dataset.search || '').includes(q);
+                tr.style.display = ok ? '' : 'none';
+                if (ok) shown++;
+            });
+            document.getElementById('mrsHeadCount').textContent = q ? `${shown} of ${rows.length}` : rows.length;
+        }
+
+        let mrsActiveIdx = -1;
+
+        function renderModifySuggestions() {
+            const input = document.getElementById('mrsSearchInput');
+            const menu = document.getElementById('mrsDropdown');
+            const q = input.value.trim().toLowerCase();
+            menu.innerHTML = '';
+            mrsActiveIdx = -1;
+            if (!q) { menu.classList.remove('show'); return; }
+            const hits = getModifyRecordsScope()
+                .filter(e => mrsSearchKey(e).includes(q))
+                .sort((a, b) => b.date.localeCompare(a.date))
+                .slice(0, 8);
+            if (!hits.length) { menu.classList.remove('show'); return; }
+            hits.forEach(e => {
+                const div = document.createElement('div');
+                div.className = 'dropdown-item';
+                div.textContent = `${vrsDMY(e.date)} · ${e.item} · ${e.mode} · ₹${e.amount.toFixed(2)}`;
+                div.addEventListener('mousedown', (ev) => {
+                    ev.preventDefault();
+                    pickModifySuggestion(e);
+                });
+                menu.appendChild(div);
+            });
+            menu.classList.add('show');
+        }
+
+        function pickModifySuggestion(e) {
+            document.getElementById('mrsSearchInput').value = `${vrsDMY(e.date)} · ${e.item}`;
+            document.getElementById('mrsDropdown').classList.remove('show');
+            applyModifyListFilter();
+        }
+
+        function clearModifySearch() {
+            document.getElementById('mrsSearchInput').value = '';
+            document.getElementById('mrsDropdown').classList.remove('show');
+            applyModifyListFilter();
+        }
+
+        (function initModifySearch() {
+            const input = document.getElementById('mrsSearchInput');
+            const menu = document.getElementById('mrsDropdown');
+            input.addEventListener('input', () => { applyModifyListFilter(); renderModifySuggestions(); });
+            input.addEventListener('focus', renderModifySuggestions);
+            input.addEventListener('blur', () => setTimeout(() => menu.classList.remove('show'), 150));
+            input.addEventListener('keydown', (ev) => {
+                const items = Array.from(menu.querySelectorAll('.dropdown-item'));
+                if (!items.length || !menu.classList.contains('show')) return;
+                if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                    ev.preventDefault();
+                    mrsActiveIdx = (mrsActiveIdx + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                    items.forEach((it, i) => it.classList.toggle('selected', i === mrsActiveIdx));
+                    items[mrsActiveIdx].scrollIntoView({ block: 'nearest' });
+                } else if (ev.key === 'Enter' && mrsActiveIdx >= 0) {
+                    ev.preventDefault();
+                    items[mrsActiveIdx].dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
+                }
+            });
+        })();
 
         function refreshViewModule() {
             const isConsolidated = (viewStatementType === 'consolidated');
@@ -2245,6 +2362,7 @@
                 const matchesModify = modifyDate ? (entry.date === modifyDate) : (!selectedModifyMY || entry.date.startsWith(selectedModifyMY));
                 if (matchesModify) {
                     const trModify = document.createElement('tr');
+                    trModify.dataset.search = mrsSearchKey(entry);
                     trModify.innerHTML = `
                         <td>${displayDate}</td>
                         <td class="${isExpense ? 'tag-expense' : 'tag-receipt'}">${entry.type}</td>
@@ -2252,6 +2370,7 @@
                         <td>${entry.mode}</td>
                         <td style="color: var(--success); font-weight: 600;">${receiptAmt}</td>
                         <td style="color: var(--danger); font-weight: 600;">${expenseAmt}</td>
+                        <td>${entry.notes || '-'}</td>
                         <td class="no-print">
                             <div class="modify-actions">
                             <button class="btn btn-sm btn-secondary" onclick="openEditEntryModal(${idx})">Edit</button>
