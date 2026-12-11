@@ -336,16 +336,18 @@
         /* ===== CATEGORY SELECT & EDIT FLOW (isolated module) ===== */
         .cflow-hint { font-size:0.75rem; color:#64748b; margin:0.15rem 0 0.35rem; }
         .cflow-box { outline:none; border-radius:6px; }
-        .cflow-box:focus { box-shadow:0 0 0 2px #93c5fd; }
+        .cflow-box.cflow-nav:focus { box-shadow:0 0 0 2px #93c5fd; }
         .cflow-row { cursor:pointer; }
         .cflow-row:hover { background:#f1f5f9; }
-        .cflow-row.cflow-active { background:#dbeafe; outline:2px solid #3b82f6; border-radius:4px; }
+        .cflow-nav .cflow-row.cflow-active { background:#dbeafe; outline:2px solid #3b82f6; border-radius:4px; }
+        .cflow-flash { animation: cflowFlash 1.5s ease-out; }
+        @keyframes cflowFlash { 0% { background:#bbf7d0; } 100% { background:transparent; } }
         .cflow-entry { display:flex; justify-content:space-between; gap:0.75rem; padding:0.6rem 0.75rem; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:0.4rem; cursor:pointer; font-size:0.9rem; }
         .cflow-entry small { display:block; color:#64748b; }
         .cflow-entry.cflow-active, .cflow-entry:hover { background:#dbeafe; border-color:#3b82f6; }
         .cflow-btns { display:flex; flex-wrap:wrap; gap:0.5rem; }
         .cflow-btns .btn { flex:1 1 22%; min-width:70px; }
-        @media print { .cflow-row.cflow-active { background:none; outline:none; } }
+        @media print { .cflow-nav .cflow-row.cflow-active { background:none; outline:none; } }
         @media screen { .screen-hide { display:none !important; } }
 
         .summary-box {
@@ -796,8 +798,16 @@
                         <span class="rl-title">📋 Transaction Records (<span id="vrsHeadCount">0</span>)</span>
                         <button type="button" class="btn btn-sm btn-secondary" onclick="toggleRecordList('viewRecordsList')">✕ Close</button>
                     </div>
+                    <div class="rl-search-row">
+                        <div class="custom-dropdown-container">
+                            <input type="text" id="vrsSearchInput" placeholder="🔍 Type date / item / mode / note..." autocomplete="off">
+                            <div id="vrsDropdown" class="dropdown-menu"></div>
+                        </div>
+                        <button type="button" class="btn btn-sm rl-clear" onclick="vrsSearch.clear()">✕ Clear</button>
+                    </div>
+                    <div class="cflow-hint">Click the list, then ↑ ↓ to select and Enter (or tap a row) to edit</div>
                 </div>
-                <div class="table-container">
+                <div class="table-container cflow-box" id="vrsBox" tabindex="0">
                     <table>
                         <thead>
                             <tr>
@@ -1316,7 +1326,8 @@
 
     <nav class="nav-bar">
         <button class="nav-item active" onclick="switchTab('createSection', this)">➕ Create</button>
-        <button class="nav-item" onclick="switchTab('modifySection', this)">✏️ Modify</button>
+        <!-- Modify tab hidden: View > Transaction Records now edits/deletes. Remove display:none to bring it back. -->
+        <button class="nav-item" style="display:none;" onclick="switchTab('modifySection', this)">✏️ Modify</button>
         <button class="nav-item" onclick="switchTab('viewSection', this)">📊 View</button>
         <button class="nav-item" id="navPdfCreateBtn" onclick="switchTab('pdfViewSection', this)">📄 PDF Create</button>
         <button class="nav-item" onclick="switchTab('yearlySection', this)">📅 Yearly</button>
@@ -1616,6 +1627,7 @@
             const open = document.getElementById(id).classList.toggle('open');
             document.body.classList.toggle('rl-lock', open);
             if (id === 'modifyRecordsList') { clearModifySearch(); }
+            if (id === 'viewRecordsList' && !open) { vrsSearch.clear(); }
         }
 
         document.addEventListener('keydown', (e) => {
@@ -1648,6 +1660,9 @@
             list.forEach(e => {
                 const isExp = e.type === 'Expense';
                 const tr = document.createElement('tr');
+                tr.className = 'cflow-row';
+                tr._entry = e;
+                tr.dataset.search = mrsSearchKey(e);
                 tr.innerHTML = `
                     <td>${vrsDMY(e.date)}</td>
                     <td class="${isExp ? 'tag-expense' : 'tag-receipt'}">${e.type}</td>
@@ -1658,6 +1673,20 @@
                     <td>${e.notes || '-'}</td>`;
                 body.appendChild(tr);
             });
+            applyViewRecordsFilter();
+            if (recNav) recNav.reapply();
+        }
+
+        function applyViewRecordsFilter() {
+            const q = document.getElementById('vrsSearchInput').value.trim().toLowerCase();
+            const rows = Array.from(document.getElementById('vrsBody').rows);
+            let shown = 0;
+            rows.forEach(tr => {
+                const ok = !q || (tr.dataset.search || '').includes(q);
+                tr.style.display = ok ? '' : 'none';
+                if (ok) shown++;
+            });
+            document.getElementById('vrsHeadCount').textContent = q ? `${shown} of ${rows.length}` : rows.length;
         }
 
         // ----- Modify list: selected-month entries + Google-style search (isolated) -----
@@ -1690,44 +1719,67 @@
             document.getElementById('mrsHeadCount').textContent = q ? `${shown} of ${rows.length}` : rows.length;
         }
 
-        let mrsActiveIdx = -1;
+        // ----- shared Google-style record search (used by View records + Modify list) -----
+        function createRecordSearch(cfg) {
+            const input = document.getElementById(cfg.inputId);
+            const menu = document.getElementById(cfg.menuId);
+            let active = -1;
 
-        function renderModifySuggestions() {
-            const input = document.getElementById('mrsSearchInput');
-            const menu = document.getElementById('mrsDropdown');
-            const q = input.value.trim().toLowerCase();
-            menu.innerHTML = '';
-            mrsActiveIdx = -1;
-            if (!q) { menu.classList.remove('show'); return; }
-            const hits = getModifyRecordsScope()
-                .filter(e => mrsSearchKey(e).includes(q))
-                .sort((a, b) => b.date.localeCompare(a.date))
-                .slice(0, 8);
-            if (!hits.length) { menu.classList.remove('show'); return; }
-            hits.forEach(e => {
-                const div = document.createElement('div');
-                div.className = 'dropdown-item';
-                div.textContent = `${vrsDMY(e.date)} · ${e.item} · ${e.mode} · ₹${e.amount.toFixed(2)}`;
-                div.addEventListener('mousedown', (ev) => {
-                    ev.preventDefault();
-                    pickModifySuggestion(e);
+            function render() {
+                const q = input.value.trim().toLowerCase();
+                menu.innerHTML = '';
+                active = -1;
+                if (!q) { menu.classList.remove('show'); return; }
+                const hits = cfg.getScope()
+                    .filter(e => mrsSearchKey(e).includes(q))
+                    .sort((a, b) => b.date.localeCompare(a.date))
+                    .slice(0, 8);
+                if (!hits.length) { menu.classList.remove('show'); return; }
+                hits.forEach(e => {
+                    const div = document.createElement('div');
+                    div.className = 'dropdown-item';
+                    div.textContent = `${vrsDMY(e.date)} · ${e.item} · ${e.mode} · ₹${e.amount.toFixed(2)}`;
+                    div.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(e); });
+                    menu.appendChild(div);
                 });
-                menu.appendChild(div);
+                menu.classList.add('show');
+            }
+
+            function pick(e) {
+                input.value = `${vrsDMY(e.date)} · ${e.item}`;
+                menu.classList.remove('show');
+                cfg.apply();
+            }
+
+            function clear() {
+                input.value = '';
+                menu.classList.remove('show');
+                cfg.apply();
+            }
+
+            input.addEventListener('input', () => { cfg.apply(); render(); });
+            input.addEventListener('focus', render);
+            input.addEventListener('blur', () => setTimeout(() => menu.classList.remove('show'), 150));
+            input.addEventListener('keydown', (ev) => {
+                const items = Array.from(menu.querySelectorAll('.dropdown-item'));
+                if (!items.length || !menu.classList.contains('show')) return;
+                if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                    ev.preventDefault();
+                    active = (active + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+                    items.forEach((it, i) => it.classList.toggle('selected', i === active));
+                    items[active].scrollIntoView({ block: 'nearest' });
+                } else if (ev.key === 'Enter' && active >= 0) {
+                    ev.preventDefault();
+                    items[active].dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
+                }
             });
-            menu.classList.add('show');
+            return { clear, render };
         }
 
-        function pickModifySuggestion(e) {
-            document.getElementById('mrsSearchInput').value = `${vrsDMY(e.date)} · ${e.item}`;
-            document.getElementById('mrsDropdown').classList.remove('show');
-            applyModifyListFilter();
-        }
+        var mrsSearch = createRecordSearch({ inputId: 'mrsSearchInput', menuId: 'mrsDropdown', getScope: getModifyRecordsScope, apply: applyModifyListFilter });
+        var vrsSearch = createRecordSearch({ inputId: 'vrsSearchInput', menuId: 'vrsDropdown', getScope: getViewRecordsFiltered, apply: applyViewRecordsFilter });
 
-        function clearModifySearch() {
-            document.getElementById('mrsSearchInput').value = '';
-            document.getElementById('mrsDropdown').classList.remove('show');
-            applyModifyListFilter();
-        }
+        function clearModifySearch() { mrsSearch.clear(); }
 
         function clearViewSearch() {
             document.getElementById('viewSearchInput').value = '';
@@ -1740,39 +1792,89 @@
             ['input', 'change'].forEach(ev => el.addEventListener(ev, clearModifySearch));
         });
 
-        (function initModifySearch() {
-            const input = document.getElementById('mrsSearchInput');
-            const menu = document.getElementById('mrsDropdown');
-            input.addEventListener('input', () => { applyModifyListFilter(); renderModifySuggestions(); });
-            input.addEventListener('focus', renderModifySuggestions);
-            input.addEventListener('blur', () => setTimeout(() => menu.classList.remove('show'), 150));
-            input.addEventListener('keydown', (ev) => {
-                const items = Array.from(menu.querySelectorAll('.dropdown-item'));
-                if (!items.length || !menu.classList.contains('show')) return;
+        // ===== SELECT & EDIT FLOW (isolated module) =====
+        // Used by: View > Consolidated Expenses by Category, and View > Transaction Records.
+        // Arrow keys select, Enter / tap opens the Edit Entry popup (Update / Cancel / Delete / Close),
+        // every popup button returns to the same list; the highlight shows only while navigating.
+        var cflowPending = null, cflowSuppress = false;
+        var cflowEntries = [], cflowPick = 0;
+        var catNav = null, recNav = null;
+
+        function cflowGuardPast() {
+            if (typeof pastView !== 'undefined' && pastView) {
+                showAppWarning('View only', 'You are viewing ' + pastView.label + '. Press Exit at the top to go back to your own data.');
+                return true;
+            }
+            return false;
+        }
+
+        function createNavList(cfg) {
+            const st = { key: null, idx: 0 };
+            const box = () => document.getElementById(cfg.boxId);
+            const rows = () => Array.from(box().querySelectorAll('.cflow-row')).filter(r => r.style.display !== 'none');
+            const setNav = (on) => box().classList.toggle('cflow-nav', on);
+            const modalOpen = () => !!document.querySelector('.modal-overlay.active');
+
+            function mark(row) {
+                const rs = rows();
+                rs.forEach(r => r.classList.toggle('cflow-active', r === row));
+                if (row) { st.key = cfg.keyOf(row); st.idx = rs.indexOf(row); row.scrollIntoView({ block: 'nearest' }); }
+            }
+
+            function reapply() {
+                rows().forEach(r => r.classList.toggle('cflow-active', st.key !== null && cfg.keyOf(r) === st.key));
+            }
+
+            // after a popup closes: keep position, hide highlight, flash the edited row
+            function restore(newKey, flash) {
+                const rs = rows();
+                if (!rs.length) return;
+                if (newKey !== null && newKey !== undefined) st.key = newKey;
+                let row = rs.find(r => cfg.keyOf(r) === st.key);
+                const found = !!row;
+                if (!row) row = rs[Math.min(st.idx, rs.length - 1)];
+                mark(row);
+                setNav(false);
+                box().focus();
+                if (flash && found) {
+                    row.classList.remove('cflow-flash');
+                    void row.offsetWidth;
+                    row.classList.add('cflow-flash');
+                    setTimeout(() => row.classList.remove('cflow-flash'), 1600);
+                }
+            }
+
+            const b = box();
+            b.addEventListener('click', (ev) => {
+                const row = ev.target.closest('.cflow-row');
+                if (!row || modalOpen()) return;
+                setNav(true);
+                mark(row);
+                cfg.open(row);
+            });
+            b.addEventListener('focus', () => {
+                const rs = rows();
+                if (rs.length && !rs.some(r => r.classList.contains('cflow-active'))) mark(rs[0]);
+            });
+            b.addEventListener('blur', () => setNav(false));
+            b.addEventListener('keydown', (ev) => {
+                if (modalOpen()) return;
+                const rs = rows();
+                if (!rs.length) return;
+                const cur = rs.findIndex(r => r.classList.contains('cflow-active'));
                 if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
                     ev.preventDefault();
-                    mrsActiveIdx = (mrsActiveIdx + (ev.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-                    items.forEach((it, i) => it.classList.toggle('selected', i === mrsActiveIdx));
-                    items[mrsActiveIdx].scrollIntoView({ block: 'nearest' });
-                } else if (ev.key === 'Enter' && mrsActiveIdx >= 0) {
+                    ev.stopPropagation();
+                    setNav(true);
+                    const next = cur < 0 ? 0 : (cur + (ev.key === 'ArrowDown' ? 1 : -1) + rs.length) % rs.length;
+                    mark(rs[next]);
+                } else if (ev.key === 'Enter' && cur >= 0 && box().classList.contains('cflow-nav')) {
                     ev.preventDefault();
-                    items[mrsActiveIdx].dispatchEvent(new MouseEvent('mousedown', { cancelable: true }));
+                    ev.stopPropagation();
+                    cfg.open(rs[cur]);
                 }
             });
-        })();
-
-        // ===== CATEGORY SELECT & EDIT FLOW (isolated module) =====
-        // View > Consolidated Expenses by Category: arrow keys select, Enter opens entries / edit popup,
-        // every popup button returns to the category list with the same row highlighted.
-        let cflowCat = null, cflowPrevIdx = 0, cflowActive = false, cflowSuppress = false;
-        let cflowEntries = [], cflowPick = 0;
-
-        function cflowRows() { return Array.from(document.getElementById('categoryExpensesList').querySelectorAll('.cflow-row')); }
-
-        function cflowMark(row) {
-            const rows = cflowRows();
-            rows.forEach(r => r.classList.toggle('cflow-active', r === row));
-            if (row) { cflowCat = row.dataset.cat; cflowPrevIdx = rows.indexOf(row); row.scrollIntoView({ block: 'nearest' }); }
+            return { mark, reapply, restore, keyOfEntry: cfg.keyOfEntry };
         }
 
         function cflowDecorate() {
@@ -1784,29 +1886,23 @@
                 if (!label || !label.firstChild) return;
                 row.classList.add('cflow-row');
                 row.dataset.cat = label.firstChild.textContent.trim();
-                if (row.dataset.cat === cflowCat) row.classList.add('cflow-active');
             });
+            if (catNav) catNav.reapply();
         }
 
-        function cflowRestore() {
-            const rows = cflowRows();
-            if (!rows.length) return;
-            let row = rows.find(r => r.dataset.cat === cflowCat);
-            if (!row) row = rows[Math.min(cflowPrevIdx, rows.length - 1)];
-            cflowMark(row);
-            document.getElementById('categoryExpensesList').focus();
-        }
-
-        function cflowAfterClose() {
-            if (!cflowActive || cflowSuppress) return;
-            cflowActive = false;
-            setTimeout(cflowRestore, 0);
+        function cflowEdit(entry, nav) {
+            const idx = ledgerEntries.indexOf(entry);
+            if (idx < 0 || cflowGuardPast()) return;
+            cflowPending = { nav, idx, entryRef: entry, len: ledgerEntries.length };
+            document.getElementById('cflowEntriesModal').classList.remove('active');
+            openEditEntryModal(idx);
         }
 
         function cflowOpenCategory(cat) {
             cflowEntries = getViewRecordsFiltered().filter(e => e.type === 'Expense' && e.item === cat);
             if (!cflowEntries.length) return;
-            if (cflowEntries.length === 1) { cflowEdit(cflowEntries[0]); return; }
+            if (cflowEntries.length === 1) { cflowEdit(cflowEntries[0], catNav); return; }
+            if (cflowGuardPast()) return;
             const total = cflowEntries.reduce((t, e) => t + e.amount, 0);
             document.getElementById('cflowEntriesTitle').textContent = `${cat} (${cflowEntries.length} entries) · ₹${total.toFixed(2)}`;
             const list = document.getElementById('cflowEntriesList');
@@ -1815,7 +1911,7 @@
                 const div = document.createElement('div');
                 div.className = 'cflow-entry';
                 div.innerHTML = `<span>${vrsDMY(e.date)} · ${e.mode}<small>${e.notes || '-'}</small></span><strong>₹${e.amount.toFixed(2)}</strong>`;
-                div.addEventListener('click', () => { cflowPick = i; cflowEdit(e); });
+                div.addEventListener('click', () => { cflowPick = i; cflowEdit(e, catNav); });
                 list.appendChild(div);
             });
             cflowPick = 0;
@@ -1828,17 +1924,9 @@
                 .forEach((d, i) => d.classList.toggle('cflow-active', i === cflowPick));
         }
 
-        function cflowEdit(entry) {
-            const idx = ledgerEntries.indexOf(entry);
-            if (idx < 0) return;
-            document.getElementById('cflowEntriesModal').classList.remove('active');
-            cflowActive = true;
-            openEditEntryModal(idx);
-        }
-
         function cflowCloseEntries() {
             document.getElementById('cflowEntriesModal').classList.remove('active');
-            cflowRestore();
+            if (catNav) catNav.restore(null, false);
         }
 
         function deleteFromEditModal() {
@@ -1850,58 +1938,55 @@
             openDeleteEntryModal(idx);
         }
 
-        // popup buttons (Update / Cancel / Delete / Close) all return to the category list
+        function cflowAfterClose() {
+            if (!cflowPending || cflowSuppress) return;
+            const p = cflowPending;
+            cflowPending = null;
+            setTimeout(() => {
+                const deleted = ledgerEntries.length < p.len;
+                const cur = ledgerEntries[p.idx];
+                const updated = !deleted && !!cur && cur !== p.entryRef;
+                p.nav.restore(updated ? p.nav.keyOfEntry(cur) : null, updated);
+            }, 0);
+        }
+
+        // popup buttons (Update / Cancel / Delete / Close) all return to the list they came from
         const cflowOrigCloseEdit = closeEditEntryModal;
         closeEditEntryModal = function () { cflowOrigCloseEdit(); cflowAfterClose(); };
         const cflowOrigCloseDelete = closeDeleteEntryModal;
         closeDeleteEntryModal = function () { cflowOrigCloseDelete(); cflowAfterClose(); };
 
-        (function initCategoryFlow() {
-            const box = document.getElementById('categoryExpensesList');
-            box.addEventListener('click', (ev) => {
-                const row = ev.target.closest('.cflow-row');
-                if (!row) return;
-                cflowMark(row);
-                cflowOpenCategory(row.dataset.cat);
-            });
-            box.addEventListener('focus', () => {
-                const rows = cflowRows();
-                if (rows.length && !rows.some(r => r.classList.contains('cflow-active'))) cflowMark(rows[0]);
-            });
-            box.addEventListener('keydown', (ev) => {
-                const rows = cflowRows();
-                if (!rows.length) return;
-                const cur = rows.findIndex(r => r.classList.contains('cflow-active'));
-                if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const next = cur < 0 ? 0 : (cur + (ev.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
-                    cflowMark(rows[next]);
-                } else if (ev.key === 'Enter' && cur >= 0) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    cflowOpenCategory(rows[cur].dataset.cat);
-                }
-            });
-            document.addEventListener('keydown', (ev) => {
-                const entriesOpen = document.getElementById('cflowEntriesModal').classList.contains('active');
-                const editOpen = document.getElementById('editEntryModal').classList.contains('active');
-                if (ev.key === 'Escape') {
-                    if (editOpen) { closeEditEntryModal(); }
-                    else if (entriesOpen) { cflowCloseEntries(); }
-                    return;
-                }
-                if (!entriesOpen) return;
-                if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-                    ev.preventDefault();
-                    cflowPick = (cflowPick + (ev.key === 'ArrowDown' ? 1 : -1) + cflowEntries.length) % cflowEntries.length;
-                    cflowMarkEntry();
-                } else if (ev.key === 'Enter') {
-                    ev.preventDefault();
-                    cflowEdit(cflowEntries[cflowPick]);
-                }
-            });
-        })();
+        catNav = createNavList({
+            boxId: 'categoryExpensesList',
+            keyOf: row => row.dataset.cat,
+            keyOfEntry: e => (e.type === 'Expense' ? e.item : null),
+            open: row => cflowOpenCategory(row.dataset.cat)
+        });
+        recNav = createNavList({
+            boxId: 'vrsBox',
+            keyOf: row => row._entry,
+            keyOfEntry: e => e,
+            open: row => cflowEdit(row._entry, recNav)
+        });
+
+        document.addEventListener('keydown', (ev) => {
+            const entriesOpen = document.getElementById('cflowEntriesModal').classList.contains('active');
+            const editOpen = document.getElementById('editEntryModal').classList.contains('active');
+            if (ev.key === 'Escape') {
+                if (editOpen) { closeEditEntryModal(); }
+                else if (entriesOpen) { cflowCloseEntries(); }
+                return;
+            }
+            if (!entriesOpen) return;
+            if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+                ev.preventDefault();
+                cflowPick = (cflowPick + (ev.key === 'ArrowDown' ? 1 : -1) + cflowEntries.length) % cflowEntries.length;
+                cflowMarkEntry();
+            } else if (ev.key === 'Enter') {
+                ev.preventDefault();
+                cflowEdit(cflowEntries[cflowPick], catNav);
+            }
+        });
 
         function refreshViewModule() {
             const isConsolidated = (viewStatementType === 'consolidated');
