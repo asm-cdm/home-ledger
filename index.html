@@ -2500,6 +2500,39 @@
             }
         });
 
+        // ===== REMEMBER LAST EXPENSE PAYMENT MODE (isolated module) =====
+        // New Entry: an Expense starts on the mode used for the last saved Expense; Receipt starts on UPI.
+        // Saved on this device only (not part of backup / restore).
+        const LAST_EXPENSE_MODE_KEY = 'asm_lastExpenseMode';
+
+        function getRememberedExpenseMode() {
+            try {
+                const v = localStorage.getItem(LAST_EXPENSE_MODE_KEY);
+                const ok = Array.from(document.getElementById('paymentMode').options).some(o => o.value === v);
+                return ok ? v : 'UPI';
+            } catch (err) { return 'UPI'; }
+        }
+
+        function applyRememberedExpenseMode() {
+            if (typeof editingIndex !== 'undefined' && editingIndex !== null) return;
+            const type = document.getElementById('entryType').value;
+            document.getElementById('paymentMode').value = (type === 'Expense') ? getRememberedExpenseMode() : 'UPI';
+            if (type === 'Receipt') autoSyncReceiptMode();
+        }
+
+        const rememberOrigHandleTypeChange = handleTypeChange;
+        handleTypeChange = function () { rememberOrigHandleTypeChange(); applyRememberedExpenseMode(); };
+
+        const rememberOrigExecuteSaveEntry = executeSaveEntry;
+        executeSaveEntry = function (entry) {
+            if (editingIndex === null && entry.type === 'Expense') {
+                try { localStorage.setItem(LAST_EXPENSE_MODE_KEY, entry.mode); } catch (err) { /* ignore */ }
+            }
+            rememberOrigExecuteSaveEntry(entry);
+        };
+
+        applyRememberedExpenseMode();
+
         // ===== SAVE CONFIRMATION TOAST (isolated module) =====
         let toastTimer = null;
         function showToast(message) {
