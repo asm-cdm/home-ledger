@@ -342,6 +342,12 @@
         .cflow-nav .cflow-row.cflow-active { background:#dbeafe; outline:2px solid #3b82f6; border-radius:4px; }
         .cflow-flash { animation: cflowFlash 1.5s ease-out; }
         @keyframes cflowFlash { 0% { background:#bbf7d0; } 100% { background:transparent; } }
+        /* ===== YEARLY: Expense item search popup (isolated module) ===== */
+        .ys-body { max-height:60vh; overflow-y:auto; }
+        .ys-month { display:flex; justify-content:space-between; font-weight:700; background:#eef2ff; padding:0.35rem 0.6rem; border-radius:6px; margin-top:0.5rem; }
+        .ys-row { display:flex; justify-content:space-between; gap:0.75rem; padding:0.35rem 0.6rem; font-size:0.9rem; border-bottom:1px solid #f1f5f9; }
+        .ys-row small { color:#64748b; margin-left:0.4rem; }
+        .ys-row.ys-active { background:#dbeafe; outline:2px solid #3b82f6; border-radius:4px; }
         .cflow-entry { display:flex; justify-content:space-between; gap:0.75rem; padding:0.6rem 0.75rem; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:0.4rem; cursor:pointer; font-size:0.9rem; }
         .cflow-entry small { display:block; color:#64748b; }
         .cflow-entry.cflow-active, .cflow-entry:hover { background:#dbeafe; border-color:#3b82f6; }
@@ -1013,6 +1019,14 @@
                 <input type="number" id="yearlyYearInput" min="2000" max="2100" oninput="renderYearlyReport()">
             </div>
 
+            <div class="form-group no-print" style="max-width: 320px;">
+                <label for="ysSearchInput">Search Expense Item</label>
+                <div class="custom-dropdown-container">
+                    <input type="text" id="ysSearchInput" placeholder="🔍 Type item name..." autocomplete="off">
+                    <div id="ysDropdown" class="dropdown-menu"></div>
+                </div>
+            </div>
+
             <div class="table-container">
                 <table id="yearlyTable" class="yearly-table">
                     <thead id="yearlyHead"></thead>
@@ -1282,6 +1296,17 @@
                 <button type="button" class="btn btn-secondary" onclick="closeEditEntryModal()">Cancel</button>
                 <button type="button" class="btn btn-danger" onclick="deleteFromEditModal()">Delete</button>
                 <button type="button" class="btn" style="background:#334155;" onclick="closeEditEntryModal()">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Yearly: Expense item month-wise popup (view only) -->
+    <div id="ysModal" class="modal-overlay">
+        <div class="modal">
+            <div class="card-title"><span id="ysTitle">Item</span><span id="ysTotal"></span></div>
+            <div class="ys-body" id="ysBody"></div>
+            <div class="cflow-btns" style="margin-top: 0.75rem;">
+                <button type="button" class="btn btn-secondary" onclick="ysClose()">Close</button>
             </div>
         </div>
     </div>
@@ -1730,19 +1755,27 @@
                 menu.innerHTML = '';
                 active = -1;
                 if (!q) { menu.classList.remove('show'); return; }
-                const hits = cfg.getScope()
+                const opts = cfg.suggest ? cfg.suggest(q) : cfg.getScope()
                     .filter(e => mrsSearchKey(e).includes(q))
                     .sort((a, b) => b.date.localeCompare(a.date))
-                    .slice(0, 8);
-                if (!hits.length) { menu.classList.remove('show'); return; }
-                hits.forEach(e => {
+                    .slice(0, 8)
+                    .map(e => ({ label: `${vrsDMY(e.date)} · ${e.item} · ${e.mode} · ₹${e.amount.toFixed(2)}`, entry: e }));
+                if (!opts.length) { menu.classList.remove('show'); return; }
+                opts.forEach(o => {
                     const div = document.createElement('div');
                     div.className = 'dropdown-item';
-                    div.textContent = `${vrsDMY(e.date)} · ${e.item} · ${e.mode} · ₹${e.amount.toFixed(2)}`;
-                    div.addEventListener('mousedown', (ev) => { ev.preventDefault(); pick(e); });
+                    div.textContent = o.label;
+                    div.addEventListener('mousedown', (ev) => { ev.preventDefault(); pickOpt(o); });
                     menu.appendChild(div);
                 });
                 menu.classList.add('show');
+            }
+
+            function pickOpt(o) {
+                if (o.entry) { pick(o.entry); return; }
+                input.value = o.item;
+                menu.classList.remove('show');
+                cfg.onPick(o);
             }
 
             function pick(e) {
@@ -1986,6 +2019,77 @@
                 ev.preventDefault();
                 cflowEdit(cflowEntries[cflowPick], catNav);
             }
+        });
+
+        // ===== YEARLY: Expense item search + month-wise popup (isolated module, view only) =====
+        var ysPick = -1;
+
+        function ysYearExpenses() {
+            const y = getYearlyYear();
+            return ledgerEntries.filter(e => e.type === 'Expense' && parseInt(String(e.date || '').slice(0, 4), 10) === y);
+        }
+
+        function ysSuggest(q) {
+            const tot = {};
+            ysYearExpenses().forEach(e => { const n = e.item || 'Other'; tot[n] = (tot[n] || 0) + (parseFloat(e.amount) || 0); });
+            return Object.keys(tot)
+                .filter(n => n.toLowerCase().includes(q))
+                .sort((a, b) => ((a.toLowerCase().startsWith(q) ? 0 : 1) - (b.toLowerCase().startsWith(q) ? 0 : 1)) || (tot[b] - tot[a]))
+                .slice(0, 8)
+                .map(n => ({ label: `${n} · ₹${tot[n].toFixed(2)}`, item: n }));
+        }
+
+        function ysOpenItem(item) {
+            const year = getYearlyYear();
+            const list = ysYearExpenses().filter(e => (e.item || 'Other') === item).sort((a, b) => a.date.localeCompare(b.date));
+            const body = document.getElementById('ysBody');
+            body.innerHTML = '';
+            const byMonth = {};
+            list.forEach(e => { const m = parseInt(e.date.slice(5, 7), 10) - 1; (byMonth[m] = byMonth[m] || []).push(e); });
+            let grand = 0;
+            Object.keys(byMonth).map(Number).sort((a, b) => a - b).forEach(m => {
+                const sub = byMonth[m].reduce((t, e) => t + (parseFloat(e.amount) || 0), 0);
+                grand += sub;
+                const h = document.createElement('div');
+                h.className = 'ys-month';
+                h.innerHTML = `<span>${monthNames[m]}</span><span>₹${sub.toFixed(2)}</span>`;
+                body.appendChild(h);
+                byMonth[m].forEach(e => {
+                    const r = document.createElement('div');
+                    r.className = 'ys-row';
+                    r.innerHTML = `<span>${vrsDMY(e.date)} · ${e.mode}${e.notes ? '<small>' + e.notes + '</small>' : ''}</span><span>${(parseFloat(e.amount) || 0).toFixed(2)}</span>`;
+                    r.addEventListener('click', () => ysMark(Array.from(body.querySelectorAll('.ys-row')).indexOf(r)));
+                    body.appendChild(r);
+                });
+            });
+            document.getElementById('ysTitle').textContent = `${item} · Expense · ${year}`;
+            document.getElementById('ysTotal').textContent = `Total ₹${grand.toFixed(2)}`;
+            ysPick = -1;
+            document.getElementById('ysModal').classList.add('active');
+        }
+
+        function ysMark(i) {
+            const rows = Array.from(document.getElementById('ysBody').querySelectorAll('.ys-row'));
+            if (!rows.length) return;
+            ysPick = Math.max(0, Math.min(i, rows.length - 1));
+            rows.forEach((r, k) => r.classList.toggle('ys-active', k === ysPick));
+            rows[ysPick].scrollIntoView({ block: 'nearest' });
+        }
+
+        function ysClose() {
+            document.getElementById('ysModal').classList.remove('active');
+            ysSearch.clear();
+        }
+
+        var ysSearch = createRecordSearch({ inputId: 'ysSearchInput', menuId: 'ysDropdown', suggest: ysSuggest, onPick: o => ysOpenItem(o.item), apply: function () {} });
+
+        document.getElementById('yearlyYearInput').addEventListener('input', () => ysSearch.clear());
+
+        document.addEventListener('keydown', (ev) => {
+            if (!document.getElementById('ysModal').classList.contains('active')) return;
+            if (ev.key === 'Escape') { ysClose(); }
+            else if (ev.key === 'ArrowDown') { ev.preventDefault(); ysMark(ysPick + 1); }
+            else if (ev.key === 'ArrowUp') { ev.preventDefault(); ysMark(ysPick < 0 ? 0 : ysPick - 1); }
         });
 
         function refreshViewModule() {
